@@ -11,6 +11,7 @@
 		verifyCode,
 		type Pack
 	} from '#lib/api.ts';
+	import { native } from '#lib/platform.ts';
 
 	// Not named `state`: that would shadow the `$state` rune.
 	const who = $derived(account.current);
@@ -68,6 +69,9 @@
 	let purchase = $state<'success' | 'cancelled' | null>(null);
 
 	onMount(() => {
+		// The app stores require their own payment systems for credits, and
+		// those are not wired up yet, so the apps do not sell them.
+		if (native) return;
 		fetchPacks()
 			.then((found) => (packs = found))
 			.catch(() => {});

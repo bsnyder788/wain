@@ -17,9 +17,13 @@
 		"test:unit": "vitest",
 		"test": "npm run test:unit -- --run",
 		"engine": "bash ../../scripts/build-engine.sh",
-		"engine:dev": "bash ../../scripts/build-engine.sh --dev"
+		"engine:dev": "bash ../../scripts/build-engine.sh --dev",
+		"mobile:sync": "vite build --mode mobile && cap sync",
+		"mobile:ios": "cap open ios",
+		"mobile:android": "cap open android"
 	},
 	"devDependencies": {
+		"@capacitor/cli": "^8.6.3",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
@@ -30,5 +34,11 @@
 		"vite": "^8.3.8",
 		"vitest": "^5.1.0",
 		"wasm-pack": "^0.15.1"
+	},
+	"dependencies": {
+		"@capacitor/android": "^8.6.3",
+		"@capacitor/core": "^8.6.3",
+		"@capacitor/ios": "^8.6.3",
+		"@capacitor/preferences": "^8.0.1"
 	}
 }

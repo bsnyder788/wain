@@ -6,7 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::header::{
+    ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    ACCESS_CONTROL_REQUEST_HEADERS, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_TYPE,
+    COOKIE, HOST, ORIGIN, SET_COOKIE,
+};
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -153,6 +157,7 @@ fn build(
         settings: Arc::new(Settings {
             secret: b"a test secret that is long enough".to_vec(),
             dev,
+            app_origins: crate::config::parse_origins(crate::config::DEFAULT_APP_ORIGINS),
         }),
         mailer: outbox.clone(),
         suggester,
@@ -565,7 +570,7 @@ async fn posts_from_another_site_are_refused(db: PgPool) {
     );
 
     // The same host on any port or scheme is the app itself, and a client
-    // that sends no Origin (a native app) is not a browser being tricked.
+    // that sends no Origin (a script) is not a browser being tricked.
     assert_eq!(
         h.send(request(Some("https://APP.test"))).await.status,
         StatusCode::OK
@@ -578,6 +583,169 @@ async fn posts_from_another_site_are_refused(db: PgPool) {
 }
 
 // ---- Credits ----------------------------------------------------------------
+
+/// What the mobile apps do: sign in from the web view's own origin, asking
+/// to hold the session token themselves.
+async fn app_request(
+    h: &Harness,
+    origin: &str,
+    path: &str,
+    body: Option<Value>,
+    headers: &[(axum::http::HeaderName, &str)],
+) -> Reply {
+    let mut request = match &body {
+        Some(_) => Request::post(format!("/api/v1{path}")).header(CONTENT_TYPE, "application/json"),
+        None => Request::get(format!("/api/v1{path}")),
+    }
+    .header(HOST, "api.test")
+    .header(ORIGIN, origin);
+    for (name, value) in headers {
+        request = request.header(name, *value);
+    }
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    h.send(request.body(body).unwrap()).await
+}
+
+#[sqlx::test(migrator = "crate::MIGRATIONS")]
+async fn the_mobile_apps_sign_in_with_a_token_instead_of_a_cookie(db: PgPool) {
+    let h = harness(db, false, None);
+    for origin in ["capacitor://localhost", "https://localhost"] {
+        let email = format!("ada+{}@example.com", origin.len());
+        let started = app_request(
+            &h,
+            origin,
+            "/auth/start",
+            Some(json!({ "email": email })),
+            &[],
+        )
+        .await;
+        assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+        let code = h.outbox.0.lock().unwrap().last().unwrap().1.clone();
+        let verified = app_request(
+            &h,
+            origin,
+            "/auth/verify",
+            Some(json!({
+                "challenge_id": started.body["challenge_id"],
+                "code": code,
+                "session": "token"
+            })),
+            &[],
+        )
+        .await;
+        assert_eq!(verified.status, StatusCode::OK, "{}", verified.body);
+        assert_eq!(verified.body["email"], email);
+        assert_eq!(verified.cookie, None, "a token session sets no cookie");
+        let token = verified.body["token"].as_str().expect("a token").to_owned();
+        let bearer = format!("Bearer {token}");
+
+        // The token is the session, on reads and on writes.
+        let me = app_request(&h, origin, "/me", None, &[(AUTHORIZATION, &bearer)]).await;
+        assert_eq!(me.status, StatusCode::OK);
+        assert_eq!(me.body["email"], email);
+        let anonymous = app_request(&h, origin, "/me", None, &[]).await;
+        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+
+        let signed_out = app_request(
+            &h,
+            origin,
+            "/auth/signout",
+            Some(json!({})),
+            &[(AUTHORIZATION, &bearer)],
+        )
+        .await;
+        assert_eq!(signed_out.status, StatusCode::OK);
+        let after = app_request(&h, origin, "/me", None, &[(AUTHORIZATION, &bearer)]).await;
+        assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[sqlx::test(migrator = "crate::MIGRATIONS")]
+async fn a_browser_never_gets_its_token_and_an_app_origin_cannot_use_a_cookie(db: PgPool) {
+    let h = harness(db, false, None);
+
+    // The ordinary browser sign-in: a cookie, and no token in the reply.
+    let started = h
+        .post("/auth/start", json!({ "email": "ada@example.com" }), None)
+        .await;
+    let code = h.outbox.0.lock().unwrap().last().unwrap().1.clone();
+    let verified = h
+        .post(
+            "/auth/verify",
+            json!({ "challenge_id": started.body["challenge_id"], "code": code }),
+            None,
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK);
+    assert_eq!(verified.body["email"], "ada@example.com");
+    assert!(verified.body.get("token").is_none(), "{}", verified.body);
+    let cookie = verified.cookie.expect("a session cookie");
+    let cookie = cookie.split(';').next().unwrap();
+
+    // A page on an app origin that somehow carried that cookie is refused:
+    // those origins may only act with a token.
+    let with_cookie = app_request(
+        &h,
+        "https://localhost",
+        "/auth/signout",
+        Some(json!({})),
+        &[(COOKIE, cookie)],
+    )
+    .await;
+    assert_eq!(with_cookie.status, StatusCode::FORBIDDEN);
+    assert_eq!(h.get("/me", Some(cookie)).await.status, StatusCode::OK);
+
+    // And an origin that is not an app's is refused outright.
+    let foreign = app_request(
+        &h,
+        "capacitor://elsewhere",
+        "/auth/start",
+        Some(json!({ "email": "ada@example.com" })),
+        &[],
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "crate::MIGRATIONS")]
+async fn only_the_app_origins_may_call_across_origins(db: PgPool) {
+    let h = harness(db, false, None);
+    let preflight = |origin: &str| {
+        let request = Request::builder()
+            .method("OPTIONS")
+            .uri("/api/v1/suggestions")
+            .header(HOST, "api.test")
+            .header(ORIGIN, origin)
+            .header(ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(ACCESS_CONTROL_REQUEST_HEADERS, "authorization")
+            .body(Body::empty())
+            .unwrap();
+        h.app.clone().oneshot(request)
+    };
+
+    for origin in ["capacitor://localhost", "https://localhost"] {
+        let response = preflight(origin).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert_eq!(headers.get(ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(), origin);
+        let allowed = headers.get(ACCESS_CONTROL_ALLOW_HEADERS).unwrap();
+        assert!(allowed.to_str().unwrap().contains("authorization"));
+        // Cookies are never allowed across origins.
+        assert!(headers.get(ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none());
+    }
+
+    let response = preflight("https://evil.example").await.unwrap();
+    assert!(
+        response
+            .headers()
+            .get(ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none()
+    );
+
+    // An actual answer carries the header too, or the web view would hide it.
+    let packs = app_request(&h, "capacitor://localhost", "/billing/packs", None, &[]).await;
+    assert_eq!(packs.status, StatusCode::OK);
+}
 
 async fn user_id(db: &PgPool) -> Uuid {
     sqlx::query_scalar("select id from users")

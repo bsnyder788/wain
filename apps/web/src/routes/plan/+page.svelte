@@ -4,6 +4,7 @@
 	import { formatLength, planProject, type Length } from '#lib/engine/index.ts';
 	import { jointNote, OBSTRUCTION_NAMES } from '#lib/labels.ts';
 	import { designFacts, placements } from '#lib/plan-sheet.ts';
+	import { native } from '#lib/platform.ts';
 	import { session } from '#lib/session.svelte.ts';
 
 	const project = $derived(session.project);
@@ -39,9 +40,13 @@
 			<span class="field-label">Project name</span>
 			<input type="text" bind:value={project.name} maxlength="80" />
 		</label>
-		<button type="button" class="primary" onclick={() => window.print()} disabled={!plan}>
-			Print or save as PDF
-		</button>
+		<!-- A web view has no print dialog of its own, so the apps leave this
+		     out until they have a native one. -->
+		{#if !native}
+			<button type="button" class="primary" onclick={() => window.print()} disabled={!plan}>
+				Print or save as PDF
+			</button>
+		{/if}
 	</div>
 
 	{#if issues.length > 0}

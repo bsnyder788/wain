@@ -77,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings: Arc::new(Settings {
             secret: config.secret,
             dev: config.dev,
+            app_origins: config.app_origins,
         }),
         mailer: Arc::new(LogMailer),
         suggester,

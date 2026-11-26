@@ -21,7 +21,15 @@ pub struct Config {
     pub stripe: Option<StripeConfig>,
     /// Development only: a sample credit pack that costs nothing.
     pub fake_billing: bool,
+    /// Origins the mobile apps' pages are served from; see
+    /// [`DEFAULT_APP_ORIGINS`].
+    pub app_origins: Vec<String>,
 }
+
+/// Where Capacitor serves the app from inside its web view: a scheme of its
+/// own on iOS, and `https://localhost` on Android. The API answers pages
+/// from these origins as well as its own.
+pub const DEFAULT_APP_ORIGINS: &str = "capacitor://localhost,https://localhost";
 
 pub struct StripeConfig {
     pub secret_key: String,
@@ -85,6 +93,18 @@ impl Config {
             fake_ai: dev && flag("WAIN_FAKE_AI"),
             stripe,
             fake_billing: dev && flag("WAIN_FAKE_BILLING"),
+            app_origins: parse_origins(
+                &var("WAIN_APP_ORIGINS").unwrap_or_else(|| DEFAULT_APP_ORIGINS.to_owned()),
+            ),
         })
     }
+}
+
+/// Splits a comma-separated list of origins, lowercased and without any
+/// trailing slash, so they compare equal to a browser's `Origin` header.
+pub fn parse_origins(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|origin| origin.trim().trim_end_matches('/').to_ascii_lowercase())
+        .filter(|origin| !origin.is_empty())
+        .collect()
 }

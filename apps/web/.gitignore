@@ -22,3 +22,7 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
+# The mobile apps' build settings (the server's address); see README.
+.env.mobile
+!.env.mobile.example

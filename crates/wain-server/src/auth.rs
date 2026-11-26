@@ -2,14 +2,20 @@
 //!
 //! Signing in takes two calls. `POST /auth/start` emails a six-digit code and
 //! returns an unguessable challenge id; `POST /auth/verify` exchanges the id
-//! and the code for a session cookie. A code works in the mobile apps as well
-//! as the browser, which a link in an email would not without deep linking.
+//! and the code for a session. A code works in the mobile apps as well as
+//! the browser, which a link in an email would not without deep linking.
+//!
+//! A browser holds its session in a cookie that scripts cannot read. The
+//! mobile apps cannot: their pages are served from an origin of their own
+//! inside a web view, and a web view does not keep another site's cookies.
+//! They ask for the session token instead, keep it themselves, and send it
+//! as `Authorization: Bearer`. A token is never sent unless asked for.
 //!
 //! A six-digit code is guessable, so each challenge allows only a few
 //! attempts, expires quickly, and is useless without its challenge id.
 
 use axum::extract::{FromRequestParts, Request, State};
-use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
@@ -138,6 +144,32 @@ async fn start(
 struct VerifyRequest {
     challenge_id: Uuid,
     code: String,
+    /// How the client will hold its session. A browser leaves this out.
+    #[serde(default)]
+    session: SessionKind,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionKind {
+    /// In a cookie the server sets.
+    #[default]
+    Cookie,
+    /// As a token in the reply, for the mobile apps.
+    Token,
+}
+
+/// The reply to a successful sign-in: the account, and the session token if
+/// the client asked to hold it.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct SignedIn {
+    #[serde(flatten)]
+    #[cfg_attr(feature = "ts", ts(flatten))]
+    pub account: Account,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub token: Option<String>,
 }
 
 async fn verify(
@@ -212,8 +244,21 @@ async fn verify(
         email,
         credits: credits::balance(&state.db, user_id).await?,
     };
-    let cookie = session_cookie(&token, SESSION_DAYS * 24 * 60 * 60, state.settings.dev);
-    Ok(([(SET_COOKIE, cookie)], Json(account)).into_response())
+    Ok(match request.session {
+        SessionKind::Cookie => {
+            let cookie = session_cookie(&token, SESSION_DAYS * 24 * 60 * 60, state.settings.dev);
+            let signed_in = SignedIn {
+                account,
+                token: None,
+            };
+            ([(SET_COOKIE, cookie)], Json(signed_in)).into_response()
+        }
+        SessionKind::Token => Json(SignedIn {
+            account,
+            token: Some(token),
+        })
+        .into_response(),
+    })
 }
 
 async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -239,25 +284,32 @@ async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json<Acc
 /// The session cookie is `SameSite=Lax`, which already keeps it off
 /// cross-site POSTs; this is a second, independent check. A browser always
 /// sends `Origin` on such requests, and it must name the host being talked
-/// to. Requests without the header (native apps, scripts) carry no ambient
+/// to. Requests without the header (scripts, webhooks) carry no ambient
 /// browser credentials and are let through.
-pub async fn same_origin(request: Request, next: Next) -> Response {
+///
+/// The mobile apps are the one exception: their pages come from origins of
+/// their own. Those are let through too, provided the request carries no
+/// session cookie, so that nothing served from such an origin can ever act
+/// on a browser's session.
+pub async fn same_origin(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let safe = matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
     );
     if !safe && let Some(origin) = request.headers().get(ORIGIN) {
+        let origin = origin.to_str().unwrap_or_default().to_ascii_lowercase();
         let origin_host = origin
-            .to_str()
-            .ok()
-            .and_then(|origin| origin.split_once("://"))
+            .split_once("://")
             .map(|(_, authority)| hostname(authority));
         let host = request
             .headers()
             .get(HOST)
             .and_then(|host| host.to_str().ok())
             .map(hostname);
-        if origin_host.is_none() || origin_host != host {
+        let same_site = origin_host.is_some() && origin_host == host;
+        let from_app = state.settings.app_origins.contains(&origin)
+            && cookie_token(request.headers()).is_none();
+        if !same_site && !from_app {
             return ApiError::Forbidden("This request came from another site.").into_response();
         }
     }
@@ -289,7 +341,19 @@ fn normalize_email(input: &str) -> Option<String> {
     plausible.then_some(email)
 }
 
+/// The session token a request carries: in `Authorization: Bearer` from the
+/// mobile apps, or in the session cookie from a browser.
 fn session_token(headers: &HeaderMap) -> Option<String> {
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(|token| token.trim().to_owned())
+        .filter(|token| !token.is_empty());
+    bearer.or_else(|| cookie_token(headers))
+}
+
+fn cookie_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(COOKIE)
         .iter()
@@ -395,6 +459,17 @@ mod tests {
         headers.insert(COOKIE, HeaderValue::from_static("wain_session="));
         assert_eq!(session_token(&headers), None);
         headers.insert(COOKIE, HeaderValue::from_static("not_wain_session=abc"));
+        assert_eq!(session_token(&headers), None);
+    }
+
+    #[test]
+    fn a_bearer_token_is_a_session_too() {
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer abc123"));
+        assert_eq!(session_token(&headers), Some("abc123".into()));
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Basic abc123"));
+        assert_eq!(session_token(&headers), None);
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer "));
         assert_eq!(session_token(&headers), None);
     }
 

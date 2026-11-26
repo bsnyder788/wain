@@ -1,7 +1,11 @@
 /**
- * The client for the wain server (`/api/v1`). Requests are same-origin, so
- * the session cookie travels with them; in development Vite proxies `/api`
- * to the server.
+ * The client for the wain server (`/api/v1`).
+ *
+ * In a browser, requests are same-origin, so the session cookie travels with
+ * them; in development Vite proxies `/api` to the server. The iOS and
+ * Android apps are served from inside the app instead, so they are built
+ * with the server's address (`VITE_API_ORIGIN`) and send a session token
+ * they hold themselves.
  *
  * The app works without the server. Only accounts and the AI features need
  * it, so every caller has to cope with `ApiError` of code `offline`.
@@ -12,8 +16,11 @@ import type { ApiErrorBody } from '#lib/engine/bindings/ApiErrorBody.ts';
 import type { CheckoutResponse } from '#lib/engine/bindings/CheckoutResponse.ts';
 import type { Pack } from '#lib/engine/bindings/Pack.ts';
 import type { PacksResponse } from '#lib/engine/bindings/PacksResponse.ts';
+import type { SignedIn } from '#lib/engine/bindings/SignedIn.ts';
 import type { StartResponse } from '#lib/engine/bindings/StartResponse.ts';
 import type { SuggestionsResponse } from '#lib/engine/bindings/SuggestionsResponse.ts';
+import { sessionToken, setSessionToken } from '#lib/native-session.ts';
+import { native } from '#lib/platform.ts';
 
 export type { Account } from '#lib/engine/bindings/Account.ts';
 export type { Pack } from '#lib/engine/bindings/Pack.ts';
@@ -35,10 +42,21 @@ export class ApiError extends Error {
 
 const OFFLINE = 'Could not reach the server. Check your connection and try again.';
 
+/** Where the server is: nothing in a browser, where it is this same site. */
+const SERVER = (import.meta.env.VITE_API_ORIGIN ?? '').replace(/\/+$/, '');
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	let response: Response;
 	try {
-		response = await fetch(`/api/v1${path}`, { credentials: 'same-origin', ...init });
+		const headers = new Headers(init?.headers);
+		const token = native ? await sessionToken() : null;
+		if (token) headers.set('Authorization', `Bearer ${token}`);
+		response = await fetch(`${SERVER}/api/v1${path}`, {
+			...init,
+			headers,
+			// The apps call another origin, and never with cookies.
+			credentials: native ? 'omit' : 'same-origin'
+		});
 	} catch {
 		throw new ApiError(0, 'offline', OFFLINE);
 	}
@@ -67,7 +85,11 @@ export async function fetchAccount(): Promise<Account | undefined> {
 	try {
 		return await request<Account>('/me');
 	} catch (error) {
-		if (error instanceof ApiError && error.status === 401) return undefined;
+		if (error instanceof ApiError && error.status === 401) {
+			// A token the server no longer accepts is of no further use.
+			if (native) await setSessionToken(null);
+			return undefined;
+		}
 		throw error;
 	}
 }
@@ -77,13 +99,28 @@ export function startSignIn(email: string): Promise<StartResponse> {
 	return post('/auth/start', { email });
 }
 
-/** Exchanges the emailed code for a session. */
-export function verifyCode(challenge_id: string, code: string): Promise<Account> {
-	return post('/auth/verify', { challenge_id, code });
+/**
+ * Exchanges the emailed code for a session: a cookie in a browser, and in
+ * the apps a token that is kept for later requests.
+ */
+export async function verifyCode(challenge_id: string, code: string): Promise<Account> {
+	const session = native ? { session: 'token' } : {};
+	const { token, ...account } = await post<SignedIn>('/auth/verify', {
+		challenge_id,
+		code,
+		...session
+	});
+	if (native && token) await setSessionToken(token);
+	return account;
 }
 
-export function signOut(): Promise<unknown> {
-	return post('/auth/signout', {});
+export async function signOut(): Promise<void> {
+	try {
+		await post('/auth/signout', {});
+	} finally {
+		// Signed out on this device even if the server could not be told.
+		if (native) await setSessionToken(null);
+	}
 }
 
 /** Asks the AI for designs to suit one wall, given its photo. Costs a credit. */

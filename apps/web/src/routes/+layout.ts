@@ -4,7 +4,7 @@ import { startSession } from '#lib/session.svelte.ts';
 
 // The app is a client-rendered single-page app: the layout engine is
 // WebAssembly and the project lives in the browser. This is also the shape
-// the Tauri mobile shell needs.
+// the mobile apps need: they are this build inside a native shell.
 export const ssr = false;
 export const prerender = false;
 

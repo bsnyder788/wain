@@ -42,7 +42,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0.6rem 1rem;
+		/* The insets are zero in a browser. In the mobile apps they keep the
+		   page clear of the notch, status bar and home indicator. */
+		padding: calc(0.6rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right))
+			0.6rem calc(1rem + env(safe-area-inset-left));
 		border-bottom: 1px solid var(--border);
 		background: var(--panel);
 	}
@@ -70,6 +73,7 @@
 	main {
 		max-width: 80rem;
 		margin: 0 auto;
-		padding: 1rem;
+		padding: 1rem calc(1rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom))
+			calc(1rem + env(safe-area-inset-left));
 	}
 </style>

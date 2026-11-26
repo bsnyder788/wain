@@ -13,6 +13,8 @@ crates/
   wain-server/  HTTP API (axum + Postgres): accounts, credits, AI suggestions, plan.
 apps/
   web/          SvelteKit single-page app. Runs the engine in the browser.
+                Also the iOS and Android apps: the same build in a native
+                shell (Capacitor), under `ios/` and `android/`.
 scripts/
   build-engine.sh   Builds the WebAssembly package and TypeScript types for the web app.
   dev-db.sh         Starts a local Postgres in Docker for the server and its tests.
@@ -176,13 +178,63 @@ WebAssembly package, in well under a tenth of a second.
   cargo run --release -p wain-vision --example detect -- room.jpg out.png 3600 2400
   ```
 
+## Mobile apps
+
+The iOS and Android apps are the web app, unchanged, inside a
+[Capacitor](https://capacitorjs.com) shell. The engine and photo detection
+run as WebAssembly in the shell's web view exactly as they do in a browser.
+`apps/web/ios` and `apps/web/android` are ordinary Xcode and Android Studio
+projects and are kept in the repository; the copy of the web build inside
+them is not.
+
+```sh
+cd apps/web
+cp .env.mobile.example .env.mobile   # once; set the server's address
+npm run mobile:sync                  # build the web app and copy it into both projects
+npm run mobile:ios                   # open Xcode (needs Xcode, on a Mac)
+npm run mobile:android               # open Android Studio
+```
+
+To develop against a local server, load the app from `npm run dev` instead
+of from its bundle. Then edits appear at once and `/api` is proxied as in a
+browser:
+
+```sh
+npm run dev -- --host                              # note the Network address it prints
+WAIN_LIVE_URL=http://192.168.1.20:5173 npx cap run ios
+```
+
+What differs inside the apps (`src/lib/platform.ts` tells them apart):
+
+- **The server's address.** A website talks to the server it came from. The
+  apps are served from inside themselves (`capacitor://localhost` on iOS,
+  `https://localhost` on Android), so the build is given the address as
+  `VITE_API_ORIGIN`. The server allows those two origins across CORS and
+  nothing else; change `WAIN_APP_ORIGINS` if the apps' scheme or host is
+  ever changed.
+- **Sessions.** A web view does not keep another site's cookies, so the
+  apps ask `/auth/verify` for the session token (`"session": "token"`),
+  store it with Capacitor's Preferences plugin and send it as
+  `Authorization: Bearer`. A browser is never given its token, and a request
+  from an app origin that carries a session cookie is refused.
+- **Buying credits** is left out. Apple and Google require their own
+  in-app purchase for digital goods, and that is not built yet.
+- **Printing the plan** is left out: a web view has no print dialog.
+
+Not done yet: in-app purchases, with the server checking store receipts;
+printing or sharing the plan; moving the session token to the Keychain and
+Keystore; app icons, splash screens and store listings. The app id
+(`app.wain` in `capacitor.config.ts`) is a placeholder to settle before the
+first store upload.
+
 ## Server
 
 Everything is under `/api/v1`. Settings come from the environment
 (`.env.example` lists them).
 
 - **Sign-in** is by a six-digit code sent to the user's email, exchanged for a
-  session cookie (`HttpOnly`, `SameSite=Lax`). Codes and session tokens are
+  session cookie (`HttpOnly`, `SameSite=Lax`), or in the mobile apps for a
+  token they hold themselves. Codes and session tokens are
   stored only as hashes, each code allows five attempts and ten minutes, and
   an address can request five codes per quarter hour. There is no email
   provider yet, so the server only starts with `WAIN_DEV=1`, which shows the

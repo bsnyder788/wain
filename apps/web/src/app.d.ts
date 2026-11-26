@@ -10,4 +10,12 @@ declare global {
 	}
 }
 
+interface ImportMetaEnv {
+	/**
+	 * The server's address, for builds that are not served by it: the iOS and
+	 * Android apps. Unset for the website.
+	 */
+	readonly VITE_API_ORIGIN?: string;
+}
+
 export {};

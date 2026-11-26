@@ -20,8 +20,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::http::{HeaderValue, Method};
 use axum::routing::{get, post};
 use sqlx::PgPool;
+use tower_http::cors::CorsLayer;
 
 use mail::Mailer;
 use suggest::Suggester;
@@ -48,6 +51,8 @@ pub struct Settings {
     pub secret: Vec<u8>,
     /// Development mode; see [`config::Config::dev`].
     pub dev: bool,
+    /// Origins of the mobile apps; see [`config::Config::app_origins`].
+    pub app_origins: Vec<String>,
 }
 
 pub fn app(state: AppState) -> Router {
@@ -61,10 +66,31 @@ pub fn app(state: AppState) -> Router {
         .route("/billing/checkout", post(billing::checkout))
         .route("/billing/webhook", post(billing::webhook))
         .merge(auth::routes())
-        .layer(axum::middleware::from_fn(auth::same_origin));
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::same_origin,
+        ))
+        // Outermost, so that it answers a browser's preflight question
+        // before anything else looks at the request.
+        .layer(app_cors(&state.settings.app_origins));
 
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .nest("/api/v1", api)
         .with_state(state)
+}
+
+/// Lets pages served from the mobile apps' origins call the API. They sign
+/// in with a token they hold themselves (see [`auth`]), so no cookies are
+/// allowed across: a page on any other origin gets nothing from this.
+fn app_cors(origins: &[String]) -> CorsLayer {
+    let origins: Vec<HeaderValue> = origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE])
+        .max_age(std::time::Duration::from_secs(60 * 60))
 }
