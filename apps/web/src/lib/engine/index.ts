@@ -36,6 +36,7 @@ export type { Length } from './bindings/Length';
 export type { Material } from './bindings/Material';
 export type { Obstruction } from './bindings/Obstruction';
 export type { ObstructionKind } from './bindings/ObstructionKind';
+export type { Paint } from './bindings/Paint';
 export type { Part } from './bindings/Part';
 export type { PartKind } from './bindings/PartKind';
 export type { PictureFrame } from './bindings/PictureFrame';

@@ -258,8 +258,9 @@ fn brief(project: &Project, wall: &Wall, layout: &WallLayout) -> String {
 
     format!(
         "The first image is a photo of a wall in someone's home. The wall is {} wide and the \
-         ceiling is {} high. The second image is the same photo with a flat, off-white diagram \
-         drawn over it. The diagram marks exactly where new wainscoting is to be installed: \
+         ceiling is {} high. The second image is the same photo with a flat diagram drawn over \
+         it in the colour the wainscoting will be painted, which is {colour} ({paint}). The \
+         diagram marks exactly where new wainscoting is to be installed: \
          {treatment}. {baseboard}\n\n\
          Produce the first image again with that wainscoting actually built and painted, as a \
          photograph of the finished room.\n\n\
@@ -268,7 +269,7 @@ fn brief(project: &Project, wall: &Wall, layout: &WallLayout) -> String {
          remove, move or restyle any of them.\n\
          - Make it real woodwork: boards with a little thickness standing off the wall, crisp \
          edges, soft shadows and highlights that match the light already in the room, and a \
-         smooth white semi-gloss painted finish.\n\
+         smooth semi-gloss painted finish in {colour}, the colour of the diagram.\n\
          - Leave everything else exactly as it is in the first image: the camera position and \
          framing, the wall colour above the wainscoting, the floor, ceiling, doors, windows, \
          outlets, switches, furniture and anything else in the room. The trim stops at door and \
@@ -277,5 +278,7 @@ fn brief(project: &Project, wall: &Wall, layout: &WallLayout) -> String {
          borders or people.",
         size(wall.width),
         size(wall.height),
+        colour = project.design.paint.name(),
+        paint = project.design.paint,
     )
 }

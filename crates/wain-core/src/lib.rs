@@ -17,6 +17,7 @@ pub mod cutlist;
 pub mod geometry;
 pub mod layout;
 pub mod model;
+pub mod paint;
 pub mod perspective;
 pub mod stock;
 pub mod style;
@@ -31,6 +32,7 @@ pub use layout::{
     EndCut, Joint, Material, Part, PartKind, Profile, WallLayout, Warning, WarningCode,
 };
 pub use model::{Corner, Obstruction, ObstructionKind, Project, StockOptions, Wall, WallPhoto};
+pub use paint::Paint;
 pub use perspective::{Homography, Point, QuadError};
 pub use stock::{StockBoard, StockCut, StockGroup, StockPurchase};
 pub use style::{Baseboard, BoardAndBatten, Design, PictureFrame, ShakerPanel, Style, StyleKind};

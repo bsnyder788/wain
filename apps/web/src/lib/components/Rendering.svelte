@@ -65,7 +65,7 @@
 			// while the request is out.
 			const [subject, design] = [$state.snapshot(wall), $state.snapshot(project.design)];
 			const shapes = sketchShapes(subject, layout, design, homography);
-			const sketch = await drawSketch(image, photo.width, photo.height, shapes);
+			const sketch = await drawSketch(image, photo.width, photo.height, shapes, design.paint);
 			const { picture, credits } = await renderWall(project, wallIndex, image, sketch);
 			await saveRendering(subject, design, picture);
 			setCredits(credits);

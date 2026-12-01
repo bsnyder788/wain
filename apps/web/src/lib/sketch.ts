@@ -4,10 +4,12 @@
  *
  * It is the same sketch the photo view shows, drawn into the photo itself
  * so that it can be sent as one image. The shapes are opaque and plain on
- * purpose: they tell the model exactly where each piece goes and leave how
- * it should look to the brief the server writes.
+ * purpose, in the design's paint colour: they tell the model exactly where
+ * each piece goes and what colour it is, and leave how it should look to the
+ * brief the server writes.
  */
-import type { Design, Homography, Wall, WallLayout } from '#lib/engine/index.ts';
+import type { Design, Homography, Paint, Wall, WallLayout } from '#lib/engine/index.ts';
+import { paintShades } from '#lib/paint.ts';
 import { paintedArea, rectCorners } from '#lib/perspective.ts';
 
 /** A closed outline in photo pixels. */
@@ -35,21 +37,19 @@ export function sketchShapes(
 	};
 }
 
-const PAINT = '#ece9e1';
-const TRIM = '#fbfaf6';
-const EDGE = 'rgb(70 60 50 / 0.6)';
-
 /**
- * The photo with the shapes drawn on it, as a JPEG the same size as the
- * photo. `width` and `height` are the stored photo's size, which is what
- * the shapes are measured in.
+ * The photo with the shapes drawn on it in the paint colour, as a JPEG the
+ * same size as the photo. `width` and `height` are the stored photo's size,
+ * which is what the shapes are measured in.
  */
 export async function drawSketch(
 	photo: Blob,
 	width: number,
 	height: number,
-	shapes: SketchShapes
+	shapes: SketchShapes,
+	paint: Paint
 ): Promise<Blob> {
+	const colours = paintShades(paint);
 	const bitmap = await createImageBitmap(photo);
 	const canvas = document.createElement('canvas');
 	canvas.width = width;
@@ -68,11 +68,11 @@ export async function drawSketch(
 	};
 	// Holes are outlines inside the band; the even-odd rule leaves them out.
 	trace(shapes.paint);
-	context.fillStyle = PAINT;
+	context.fillStyle = colours.field;
 	context.fill('evenodd');
 
-	context.fillStyle = TRIM;
-	context.strokeStyle = EDGE;
+	context.fillStyle = colours.trim;
+	context.strokeStyle = colours.edge;
 	context.lineWidth = Math.max(1, Math.max(width, height) / 900);
 	context.lineJoin = 'round';
 	for (const part of shapes.parts) {

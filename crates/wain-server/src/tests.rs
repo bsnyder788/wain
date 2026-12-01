@@ -1064,6 +1064,7 @@ async fn a_rendering_costs_credits_and_returns_the_picture(db: PgPool) {
     assert!(brief.contains("10 flat vertical battens"), "{brief}");
     assert!(brief.contains("54\" above the floor"), "{brief}");
     assert!(brief.contains("The wall is 144\" wide"), "{brief}");
+    assert!(brief.contains("which is white (#f7f5ef)"), "{brief}");
 }
 
 #[sqlx::test]
@@ -1079,6 +1080,7 @@ async fn the_brief_describes_whichever_style_the_design_uses(db: PgPool) {
         let mut project = project();
         project.design = wain_core::Design::default_for(style, UnitSystem::Imperial);
         project.design.baseboard.existing = false;
+        project.design.paint = wain_core::Paint::parse("#1f3a5f").unwrap();
         let reply = h
             .render(&project, "0", JPEG, Some(JPEG), Some(&session))
             .await;
@@ -1086,6 +1088,8 @@ async fn the_brief_describes_whichever_style_the_design_uses(db: PgPool) {
         let (_, _, brief) = fake.last.lock().unwrap().clone().unwrap();
         assert!(brief.contains(expected), "{brief}");
         assert!(brief.contains("A new baseboard"), "{brief}");
+        assert!(brief.contains("which is dark blue (#1f3a5f)"), "{brief}");
+        assert!(brief.contains("finish in dark blue"), "{brief}");
     }
 }
 

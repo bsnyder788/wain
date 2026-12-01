@@ -357,6 +357,7 @@ fn to_design(raw: &RawSuggestion, current: &Design, system: UnitSystem) -> Optio
 
     let mut design = Design::default_for(raw.style, system);
     design.baseboard = current.baseboard;
+    design.paint = current.paint;
     match &mut design.style {
         Style::PictureFrame(style) => {
             style.chair_rail_height = height;

@@ -43,13 +43,16 @@
 		}
 	}
 
+	// A suggestion is about the shape of the trim. The paint colour stays
+	// whatever the user has chosen, so it is left out of the comparison.
+	const shape = (design: Design) => JSON.stringify({ ...design, paint: null });
 	// Plain copies, compared as text: the project's design is a reactive proxy.
-	const current = $derived(JSON.stringify(project.design));
-	const inUse = (design: Design) => JSON.stringify(design) === current;
+	const current = $derived(shape(project.design));
+	const inUse = (design: Design) => shape(design) === current;
 
 	function use(suggestion: Suggestion) {
 		// A plain copy, so later edits to the design do not alter the suggestion.
-		project.design = $state.snapshot(suggestion.design);
+		project.design = { ...$state.snapshot(suggestion.design), paint: project.design.paint };
 	}
 
 	function summary(design: Design): string {

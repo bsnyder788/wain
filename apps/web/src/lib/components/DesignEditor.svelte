@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Design, StyleKind, UnitPrefs } from '#lib/engine/index.ts';
 	import { STYLE_BLURBS, STYLE_NAMES } from '#lib/labels.ts';
+	import { PAINT_CHOICES } from '#lib/paint.ts';
 	import { setStyle } from '#lib/session.svelte.ts';
 	import LengthInput from './LengthInput.svelte';
 
@@ -99,6 +100,35 @@
 	Keep the existing baseboard (leave it off the cut list)
 </label>
 
+<div class="paint">
+	<span class="field-label" id="paint-label">Paint colour</span>
+	<div class="swatches" role="radiogroup" aria-labelledby="paint-label">
+		{#each PAINT_CHOICES as choice (choice.paint)}
+			<button
+				type="button"
+				role="radio"
+				class="swatch"
+				aria-checked={design.paint === choice.paint}
+				aria-label={choice.name}
+				title={choice.name}
+				style:background={choice.paint}
+				onclick={() => (design.paint = choice.paint)}
+			></button>
+		{/each}
+		<input
+			type="color"
+			class="swatch"
+			class:chosen={!PAINT_CHOICES.some((choice) => choice.paint === design.paint)}
+			bind:value={design.paint}
+			aria-label="Another colour"
+			title="Another colour"
+		/>
+	</div>
+	<span class="field-hint">
+		Shown on the photo and in AI pictures. It does not change the plan or the cut list.
+	</span>
+</div>
+
 <style>
 	.styles {
 		display: grid;
@@ -114,6 +144,43 @@
 	.styles span {
 		color: var(--ink-soft);
 		font-size: 0.85rem;
+	}
+	.paint {
+		display: grid;
+		gap: 0.3rem;
+		margin-top: 1rem;
+	}
+	.swatches {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.swatch {
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		border: 1px solid var(--line-soft);
+		border-radius: 50%;
+		cursor: pointer;
+	}
+	.swatch[aria-checked='true'],
+	.swatch.chosen {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	/* The browser's own colour well, trimmed to match the round swatches. */
+	input.swatch {
+		overflow: hidden;
+		background: none;
+	}
+	input.swatch::-webkit-color-swatch-wrapper {
+		padding: 0;
+	}
+	input.swatch::-webkit-color-swatch {
+		border: none;
+	}
+	input.swatch::-moz-color-swatch {
+		border: none;
 	}
 	.styles .selected {
 		border-color: var(--accent);

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::paint::Paint;
 use crate::units::{Length, UnitSystem};
 
 /// A chosen style plus the trim that every style shares.
@@ -10,6 +11,9 @@ use crate::units::{Length, UnitSystem};
 pub struct Design {
     pub style: Style,
     pub baseboard: Baseboard,
+    /// What colour the treatment is painted. Layout does not depend on it.
+    #[serde(default)]
+    pub paint: Paint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +163,7 @@ impl Design {
                 thickness: pick(Length::inch_fraction(9, 16), 15),
                 existing: true,
             },
+            paint: Paint::WHITE,
         }
     }
 }

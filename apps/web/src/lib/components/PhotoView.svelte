@@ -16,6 +16,7 @@
 		type WallPhoto
 	} from '#lib/engine/index.ts';
 	import { OBSTRUCTION_NAMES } from '#lib/labels.ts';
+	import { paintShades } from '#lib/paint.ts';
 	import { paintedArea, rectPoints, toPhoto, toWall } from '#lib/perspective.ts';
 	import { loadPhoto } from '#lib/photos.ts';
 	import { removePhoto, setPhoto } from '#lib/session.svelte.ts';
@@ -240,6 +241,7 @@
 	 * The panelled area shown as painted: from the baseboard up to the top of
 	 * the treatment, with doors and windows cut out of it.
 	 */
+	const shades = $derived(paintShades(design.paint));
 	const paint = $derived.by(() => {
 		if (!homography) return '';
 		const { band, holes } = paintedArea(wall, design);
@@ -410,6 +412,9 @@
 		<svg
 			bind:this={svg}
 			viewBox="0 0 {photo.width} {photo.height}"
+			style:--trim={shades.trim}
+			style:--trim-field={shades.field}
+			style:--trim-edge={shades.edge}
 			class:marking
 			role="img"
 			aria-label="The design drawn over the photo of {wall.name}"
@@ -665,12 +670,12 @@
 		vector-effect: non-scaling-stroke;
 	}
 	.paint {
-		fill: var(--trim);
+		fill: var(--trim-field);
 		opacity: 0.8;
 	}
 	.part {
 		fill: var(--trim);
-		stroke: rgb(60 50 40 / 0.5);
+		stroke: var(--trim-edge);
 		stroke-width: 0.75;
 	}
 	.marked,

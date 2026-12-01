@@ -168,6 +168,11 @@ describe('engine', () => {
 		const project = starterProject('metric');
 		delete (project.walls[0] as Partial<Wall>).photo;
 		expect(normalizeProject(project)?.walls[0].photo).toBeNull();
+		// A design saved before paint colours existed is painted white.
+		delete (project.design as Partial<typeof project.design>).paint;
+		expect(normalizeProject(project)?.design.paint).toBe('#f7f5ef');
+		// And a colour that is not one is not a project.
+		expect(normalizeProject({ ...project, design: { ...project.design, paint: 'green' } })).toBeUndefined();
 		expect(normalizeProject({ not: 'a project' })).toBeUndefined();
 		expect(normalizeProject(null)).toBeUndefined();
 	});

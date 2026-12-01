@@ -69,6 +69,10 @@ happen in the browser. Accounts and AI features need it, and Vite proxies
   into *zones* of constant height (full height, or under a window). Each style
   fills a zone with equally spaced members.
 - Styles so far: picture frame, board and batten, shaker panel.
+- A design also carries its paint colour (`Design.paint`, as `#rrggbb`).
+  Layout ignores it. The photo preview, the sketch sent for a rendering and
+  the rendering brief all use it; the working drawings stay uncoloured so
+  they print and read the same whatever the colour.
 - Spacing is agreed across the whole room: every zone picks the bay count
   nearest a shared spacing that starts at the user's target and settles
   halfway toward what the walls can actually achieve
