@@ -14,6 +14,7 @@ import {
 	type Wall
 } from '#lib/engine/index.ts';
 import { deletePhoto, importPhoto } from '#lib/photos.ts';
+import { removeRendering } from '#lib/renderings.svelte.ts';
 
 // Bump the version when the project shape changes; older saves are dropped.
 const PROJECT_KEY = 'wain.project.v2';
@@ -72,10 +73,14 @@ export function resetProject() {
 	session.project = newProject(session.project.units);
 }
 
-/** Deletes a wall's stored image. Failure only leaves an orphan behind. */
+/**
+ * Deletes a wall's stored image, and any rendering made from it. Failure
+ * only leaves an orphan behind.
+ */
 function forgetPhoto(wall: Wall) {
 	const id = wall.photo?.image_id;
 	if (id) deletePhoto(id).catch(() => {});
+	removeRendering(wall.id);
 }
 
 /**

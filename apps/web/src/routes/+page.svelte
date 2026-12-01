@@ -4,6 +4,7 @@
 	import Elevation from '#lib/components/Elevation.svelte';
 	import PhotoView from '#lib/components/PhotoView.svelte';
 	import PlanTables from '#lib/components/PlanTables.svelte';
+	import Rendering from '#lib/components/Rendering.svelte';
 	import WallEditor from '#lib/components/WallEditor.svelte';
 	import { planProject, type Plan } from '#lib/engine/index.ts';
 	import { jointNote } from '#lib/labels.ts';
@@ -126,6 +127,7 @@
 							{units}
 						/>
 						{#if project.walls[wallIndex].photo}
+							<Rendering {project} {wallIndex} layout={plan.walls[wallIndex]} />
 							<DesignIdeas bind:project={session.project} {wallIndex} />
 						{/if}
 					{/key}

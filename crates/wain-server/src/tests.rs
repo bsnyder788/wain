@@ -12,6 +12,7 @@ use axum::http::header::{
     COOKIE, HOST, ORIGIN, SET_COOKIE,
 };
 use axum::http::{Request, StatusCode};
+use base64::Engine;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -20,6 +21,7 @@ use wain_core::{Length, Project, StyleKind, UnitSystem};
 
 use crate::billing::{Billing, CheckoutRequest, Pack, Payments};
 use crate::mail::{BoxFuture, Mailer};
+use crate::render::{Picture, RenderError, RenderInput, Renderer};
 use crate::suggest::{RawSuggestion, RawSuggestions, SuggestError, SuggestInput, Suggester};
 use crate::{AppState, Settings, app, credits};
 
@@ -106,7 +108,12 @@ struct Harness {
 }
 
 fn harness(db: PgPool, dev: bool, suggester: Option<Arc<dyn Suggester>>) -> Harness {
-    build(db, dev, suggester, None)
+    build(db, dev, suggester, None, None)
+}
+
+/// A harness with an image model for renderings, or none.
+fn studio(db: PgPool, renderer: Option<Arc<dyn Renderer>>) -> Harness {
+    build(db, false, None, renderer, None)
 }
 
 const WEBHOOK_SECRET: &[u8] = b"whsec_test_secret";
@@ -142,13 +149,17 @@ fn shop(db: PgPool) -> (Harness, RecordingPayments) {
         payments: Box::new(payments.clone()),
         webhook_secret: WEBHOOK_SECRET.to_vec(),
     };
-    (build(db, false, None, Some(Arc::new(billing))), payments)
+    (
+        build(db, false, None, None, Some(Arc::new(billing))),
+        payments,
+    )
 }
 
 fn build(
     db: PgPool,
     dev: bool,
     suggester: Option<Arc<dyn Suggester>>,
+    renderer: Option<Arc<dyn Renderer>>,
     billing: Option<Arc<Billing>>,
 ) -> Harness {
     let outbox = Arc::new(Outbox::default());
@@ -161,6 +172,7 @@ fn build(
         }),
         mailer: outbox.clone(),
         suggester,
+        renderer,
         billing,
     };
     Harness {
@@ -261,9 +273,47 @@ impl Harness {
     }
 
     async fn suggest(&self, project: &Project, image: &[u8], session: Option<&str>) -> Reply {
+        let project = serde_json::to_string(project).unwrap();
+        let parts = [
+            ("project", None, project.as_bytes()),
+            ("wall", None, b"0".as_slice()),
+            ("image", Some("wall.jpg"), image),
+        ];
+        self.upload("/suggestions", &parts, session).await
+    }
+
+    /// Asks for a rendering of wall `wall`. `sketch` can be left out, to
+    /// see that it is required.
+    async fn render(
+        &self,
+        project: &Project,
+        wall: &str,
+        photo: &[u8],
+        sketch: Option<&[u8]>,
+        session: Option<&str>,
+    ) -> Reply {
+        let project = serde_json::to_string(project).unwrap();
+        let mut parts = vec![
+            ("project", None, project.as_bytes()),
+            ("wall", None, wall.as_bytes()),
+            ("photo", Some("wall.jpg"), photo),
+        ];
+        if let Some(sketch) = sketch {
+            parts.push(("sketch", Some("sketch.jpg"), sketch));
+        }
+        self.upload("/renderings", &parts, session).await
+    }
+
+    /// Posts a multipart form of `(name, file name, content)` parts.
+    async fn upload(
+        &self,
+        path: &str,
+        parts: &[(&str, Option<&str>, &[u8])],
+        session: Option<&str>,
+    ) -> Reply {
         let boundary = "wain-test-boundary";
         let mut body = Vec::new();
-        let mut part = |name: &str, filename: Option<&str>, content: &[u8]| {
+        for (name, filename, content) in parts {
             let file = filename
                 .map(|f| format!("; filename=\"{f}\""))
                 .unwrap_or_default();
@@ -273,19 +323,12 @@ impl Harness {
                 )
                 .into_bytes(),
             );
-            body.extend(content);
+            body.extend(*content);
             body.extend(b"\r\n");
-        };
-        part(
-            "project",
-            None,
-            serde_json::to_string(project).unwrap().as_bytes(),
-        );
-        part("wall", None, b"0");
-        part("image", Some("wall.jpg"), image);
+        }
         body.extend(format!("--{boundary}--\r\n").into_bytes());
 
-        let mut request = Request::post("/api/v1/suggestions")
+        let mut request = Request::post(format!("/api/v1{path}"))
             .header(HOST, "app.test")
             .header(ORIGIN, "https://app.test")
             .header(
@@ -936,6 +979,227 @@ async fn suggestions_are_refused_before_any_charge_or_ai_call(db: PgPool) {
         unconfigured.credits(&session).await,
         i64::from(credits::SIGNUP_GRANT)
     );
+}
+
+// ---- Renderings -------------------------------------------------------------
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of a picture";
+
+/// What a [`FakeRenderer`] answers with.
+type Painted = fn() -> Result<Picture, RenderError>;
+
+/// The photo, the sketch and the brief a renderer was handed.
+type Given = (Vec<u8>, Vec<u8>, String);
+
+/// Answers every request the same way and remembers what it was given.
+struct FakeRenderer {
+    answer: Painted,
+    calls: AtomicUsize,
+    last: Mutex<Option<Given>>,
+}
+
+impl FakeRenderer {
+    fn new(answer: Painted) -> Arc<FakeRenderer> {
+        Arc::new(FakeRenderer {
+            answer,
+            calls: AtomicUsize::new(0),
+            last: Mutex::default(),
+        })
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl Renderer for FakeRenderer {
+    fn render<'a>(&'a self, input: &'a RenderInput) -> BoxFuture<'a, Result<Picture, RenderError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.last.lock().unwrap() = Some((
+            input.photo.bytes.clone(),
+            input.sketch.bytes.clone(),
+            input.brief.clone(),
+        ));
+        assert_eq!(input.photo.media_type, "image/jpeg");
+        Box::pin(async { (self.answer)() })
+    }
+}
+
+fn a_painting() -> Result<Picture, RenderError> {
+    // The model says JPEG; the bytes say PNG. The bytes are believed.
+    Ok(Picture {
+        bytes: PNG.to_vec(),
+        media_type: "image/jpeg",
+    })
+}
+
+#[sqlx::test]
+async fn a_rendering_costs_credits_and_returns_the_picture(db: PgPool) {
+    let fake = FakeRenderer::new(a_painting);
+    let h = studio(db, Some(fake.clone()));
+    let session = h.sign_in("ada@example.com").await;
+
+    let sketch = [JPEG, b" with trim drawn on"].concat();
+    let reply = h
+        .render(&project(), "0", JPEG, Some(&sketch), Some(&session))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["media_type"], "image/png");
+    let image = base64::engine::general_purpose::STANDARD
+        .decode(reply.body["image"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(image, PNG);
+    assert_eq!(
+        reply.body["credits"],
+        credits::SIGNUP_GRANT - credits::RENDERING_COST
+    );
+
+    // The model got the photo, the sketch, and a brief that says what the
+    // sketch shows, worked out here from the project itself.
+    assert_eq!(fake.calls(), 1);
+    let (photo, given_sketch, brief) = fake.last.lock().unwrap().clone().unwrap();
+    assert_eq!(photo, JPEG);
+    assert_eq!(given_sketch, sketch);
+    assert!(brief.contains("board and batten"), "{brief}");
+    assert!(brief.contains("10 flat vertical battens"), "{brief}");
+    assert!(brief.contains("54\" above the floor"), "{brief}");
+    assert!(brief.contains("The wall is 144\" wide"), "{brief}");
+}
+
+#[sqlx::test]
+async fn the_brief_describes_whichever_style_the_design_uses(db: PgPool) {
+    let fake = FakeRenderer::new(a_painting);
+    let h = studio(db, Some(fake.clone()));
+    let session = h.sign_in("ada@example.com").await;
+
+    for (style, expected) in [
+        (StyleKind::PictureFrame, "picture-frame wainscoting"),
+        (StyleKind::ShakerPanel, "shaker panelling"),
+    ] {
+        let mut project = project();
+        project.design = wain_core::Design::default_for(style, UnitSystem::Imperial);
+        project.design.baseboard.existing = false;
+        let reply = h
+            .render(&project, "0", JPEG, Some(JPEG), Some(&session))
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let (_, _, brief) = fake.last.lock().unwrap().clone().unwrap();
+        assert!(brief.contains(expected), "{brief}");
+        assert!(brief.contains("A new baseboard"), "{brief}");
+    }
+}
+
+#[sqlx::test]
+async fn a_rendering_that_fails_is_refunded(db: PgPool) {
+    let answers: [(Painted, &str); 3] = [
+        (|| Err(RenderError::Refused), "could not make a picture"),
+        (
+            || Err(RenderError::Failed("timeout".into())),
+            "did not respond",
+        ),
+        // Something came back, but it is not a picture.
+        (
+            || {
+                Ok(Picture {
+                    bytes: b"<html>".to_vec(),
+                    media_type: "image/jpeg",
+                })
+            },
+            "could not be made",
+        ),
+    ];
+    for (index, (answer, message)) in answers.into_iter().enumerate() {
+        let fake = FakeRenderer::new(answer);
+        let h = studio(db.clone(), Some(fake.clone()));
+        let session = h.sign_in(&format!("ada{index}@example.com")).await;
+
+        let reply = h
+            .render(&project(), "0", JPEG, Some(JPEG), Some(&session))
+            .await;
+        assert_eq!(reply.status, StatusCode::BAD_GATEWAY, "{}", reply.body);
+        assert!(
+            reply.body["message"].as_str().unwrap().contains(message),
+            "{}",
+            reply.body
+        );
+        assert_eq!(fake.calls(), 1);
+        assert_eq!(
+            h.credits(&session).await,
+            i64::from(credits::SIGNUP_GRANT),
+            "the charge was returned"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn renderings_are_refused_before_any_charge_or_ai_call(db: PgPool) {
+    let fake = FakeRenderer::new(a_painting);
+    let h = studio(db.clone(), Some(fake.clone()));
+
+    // Not signed in.
+    let reply = h.render(&project(), "0", JPEG, Some(JPEG), None).await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+
+    let session = h.sign_in("ada@example.com").await;
+    let ask = |project: Project, wall: &'static str, photo: &'static [u8], sketch| {
+        let (h, session) = (&h, &session);
+        async move { h.render(&project, wall, photo, sketch, Some(session)).await }
+    };
+    // Neither picture may be anything but an image, whatever it is called.
+    let reply = ask(project(), "0", b"<svg onload=alert(1)>", Some(JPEG)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let reply = ask(project(), "0", JPEG, Some(b"not a picture")).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    // The sketch is required, and the wall must be one of the project's.
+    let reply = ask(project(), "0", JPEG, None).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let reply = ask(project(), "7", JPEG, Some(JPEG)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    // A project the engine rejects.
+    let mut invalid = project();
+    invalid.walls[0].width = Length::ZERO;
+    let reply = ask(invalid, "0", JPEG, Some(JPEG)).await;
+    assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Too few credits for a rendering, though not quite none.
+    let user = user_id(&h.db).await;
+    let spare = credits::RENDERING_COST - 1;
+    credits::spend(&h.db, user, credits::SIGNUP_GRANT - spare, "test")
+        .await
+        .unwrap();
+    let reply = ask(project(), "0", JPEG, Some(JPEG)).await;
+    assert_eq!(reply.status, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(reply.body["error"], "insufficient_credits");
+
+    assert_eq!(fake.calls(), 0);
+    assert_eq!(h.credits(&session).await, i64::from(spare));
+
+    // And with no image model configured at all.
+    let unconfigured = studio(db, None);
+    let session = unconfigured.sign_in("grace@example.com").await;
+    let reply = unconfigured
+        .render(&project(), "0", JPEG, Some(JPEG), Some(&session))
+        .await;
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        unconfigured.credits(&session).await,
+        i64::from(credits::SIGNUP_GRANT)
+    );
+}
+
+#[sqlx::test]
+async fn the_development_renderer_hands_the_sketch_back(db: PgPool) {
+    let h = studio(db, Some(Arc::new(crate::render::CannedRenderer)));
+    let session = h.sign_in("ada@example.com").await;
+    let sketch = [JPEG, b" with trim drawn on"].concat();
+    let reply = h
+        .render(&project(), "0", JPEG, Some(&sketch), Some(&session))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let image = base64::engine::general_purpose::STANDARD
+        .decode(reply.body["image"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(image, sketch);
 }
 
 // ---- Billing ----------------------------------------------------------------

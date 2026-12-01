@@ -16,7 +16,7 @@
 		type WallPhoto
 	} from '#lib/engine/index.ts';
 	import { OBSTRUCTION_NAMES } from '#lib/labels.ts';
-	import { rectPoints, toPhoto, toWall } from '#lib/perspective.ts';
+	import { paintedArea, rectPoints, toPhoto, toWall } from '#lib/perspective.ts';
 	import { loadPhoto } from '#lib/photos.ts';
 	import { removePhoto, setPhoto } from '#lib/session.svelte.ts';
 
@@ -236,32 +236,15 @@
 	);
 	const handle = $derived(photo ? Math.max(photo.width, photo.height) * 0.011 : 0);
 
-	const treatmentTop = $derived(
-		design.style.kind === 'picture_frame' ? design.style.chair_rail_height : design.style.height
-	);
-
 	/**
 	 * The panelled area shown as painted: from the baseboard up to the top of
 	 * the treatment, with doors and windows cut out of it.
 	 */
 	const paint = $derived.by(() => {
 		if (!homography) return '';
-		const bottom = design.baseboard.height;
-		const band: Rect = { x: 0, y: bottom, width: wall.width, height: treatmentTop - bottom };
-		const holes = wall.obstructions
-			.filter((o) => o.kind === 'door' || o.kind === 'opening' || o.kind === 'window')
-			.map((o) => clip(o.rect, band))
-			.filter((rect) => rect !== undefined);
+		const { band, holes } = paintedArea(wall, design);
 		return [band, ...holes].map((rect) => `M${rectPoints(homography, rect)}Z`).join(' ');
 	});
-
-	function clip(rect: Rect, to: Rect): Rect | undefined {
-		const x = Math.max(rect.x, to.x);
-		const y = Math.max(rect.y, to.y);
-		const right = Math.min(rect.x + rect.width, to.x + to.width);
-		const top = Math.min(rect.y + rect.height, to.y + to.height);
-		return right > x && top > y ? { x, y, width: right - x, height: top - y } : undefined;
-	}
 
 	// ---- Pointer handling ----------------------------------------------------
 

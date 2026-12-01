@@ -16,6 +16,7 @@ import type { ApiErrorBody } from '#lib/engine/bindings/ApiErrorBody.ts';
 import type { CheckoutResponse } from '#lib/engine/bindings/CheckoutResponse.ts';
 import type { Pack } from '#lib/engine/bindings/Pack.ts';
 import type { PacksResponse } from '#lib/engine/bindings/PacksResponse.ts';
+import type { RenderingResponse } from '#lib/engine/bindings/RenderingResponse.ts';
 import type { SignedIn } from '#lib/engine/bindings/SignedIn.ts';
 import type { StartResponse } from '#lib/engine/bindings/StartResponse.ts';
 import type { SuggestionsResponse } from '#lib/engine/bindings/SuggestionsResponse.ts';
@@ -134,6 +135,27 @@ export function suggestDesigns(
 	form.set('wall', String(wallIndex));
 	form.set('image', photo, 'wall.jpg');
 	return request('/suggestions', { method: 'POST', body: form });
+}
+
+/**
+ * Asks the AI for a picture of one wall with its design built: given the
+ * wall's photo and the same photo with the design sketched on it (see
+ * `sketch.ts`). Costs credits. Returns the picture and the new balance.
+ */
+export async function renderWall(
+	project: Project,
+	wallIndex: number,
+	photo: Blob,
+	sketch: Blob
+): Promise<{ picture: Blob; credits: number }> {
+	const form = new FormData();
+	form.set('project', JSON.stringify(project));
+	form.set('wall', String(wallIndex));
+	form.set('photo', photo, 'wall.jpg');
+	form.set('sketch', sketch, 'sketch.jpg');
+	const reply = await request<RenderingResponse>('/renderings', { method: 'POST', body: form });
+	const bytes = Uint8Array.from(atob(reply.image), (character) => character.charCodeAt(0));
+	return { picture: new Blob([bytes], { type: reply.media_type }), credits: reply.credits };
 }
 
 /** The credit packs on sale. Empty when this server does not sell credits. */

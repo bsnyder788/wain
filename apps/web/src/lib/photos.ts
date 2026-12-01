@@ -1,6 +1,7 @@
 /**
- * Wall photos, kept on this device in IndexedDB until accounts and cloud
- * storage exist. The project only holds each photo's id and size.
+ * Wall photos and the pictures made from them, kept on this device in
+ * IndexedDB until accounts and cloud storage exist. The project only holds
+ * each photo's id and size.
  */
 
 const DATABASE = 'wain';
@@ -39,6 +40,13 @@ export function loadPhoto(id: string): Promise<Blob | undefined> {
 
 export async function deletePhoto(id: string): Promise<void> {
 	await withStore('readwrite', (store) => store.delete(id));
+}
+
+/** Stores a picture as it is and returns its id. */
+export async function savePicture(picture: Blob): Promise<string> {
+	const id = crypto.randomUUID();
+	await withStore('readwrite', (store) => store.put(picture, id));
+	return id;
 }
 
 export type StoredPhoto = { image_id: string; width: number; height: number };

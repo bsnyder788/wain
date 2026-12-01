@@ -1,7 +1,7 @@
 //! The wain HTTP API.
 //!
 //! Accounts and sign-in, the credit ledger that meters paid features, AI
-//! design suggestions, and the layout engine over HTTP. Everything is served
+//! design suggestions and renderings, and the layout engine over HTTP. Everything is served
 //! under `/api/v1`.
 
 pub mod auth;
@@ -11,6 +11,7 @@ pub mod credits;
 pub mod error;
 pub mod mail;
 pub mod plan;
+pub mod render;
 pub mod suggest;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ use sqlx::PgPool;
 use tower_http::cors::CorsLayer;
 
 use mail::Mailer;
+use render::Renderer;
 use suggest::Suggester;
 
 /// Embedded database migrations, applied at startup.
@@ -42,6 +44,8 @@ pub struct AppState {
     pub mailer: Arc<dyn Mailer>,
     /// `None` when no AI provider is configured.
     pub suggester: Option<Arc<dyn Suggester>>,
+    /// `None` when no image model is configured.
+    pub renderer: Option<Arc<dyn Renderer>>,
     /// `None` when the server is not set up to sell credits.
     pub billing: Option<Arc<billing::Billing>>,
 }
@@ -61,6 +65,10 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/suggestions",
             post(suggest::create_suggestions).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route(
+            "/renderings",
+            post(render::create_rendering).layer(DefaultBodyLimit::max(render::UPLOAD_LIMIT)),
         )
         .route("/billing/packs", get(billing::packs))
         .route("/billing/checkout", post(billing::checkout))

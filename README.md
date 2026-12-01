@@ -10,7 +10,7 @@ crates/
   wain-core/    Layout engine: units, wall layout, cut list, stock packing. Pure Rust, no I/O.
   wain-vision/  Finds a wall's outline, and what is on the wall, in a photo. Pure Rust, no I/O.
   wain-wasm/    WebAssembly bindings for the engine and photo detection (JSON in, JSON out).
-  wain-server/  HTTP API (axum + Postgres): accounts, credits, AI suggestions, plan.
+  wain-server/  HTTP API (axum + Postgres): accounts, credits, AI suggestions and renderings, plan.
 apps/
   web/          SvelteKit single-page app. Runs the engine in the browser.
                 Also the iOS and Android apps: the same build in a native
@@ -250,6 +250,20 @@ Everything is under `/api/v1`. Settings come from the environment
   the engine validates; any it cannot build are dropped. The model never
   decides geometry. Needs `ANTHROPIC_API_KEY`; `WAIN_FAKE_AI=1` answers with
   fixed samples instead, for working on the flow at no cost.
+- **Renderings** (`POST /renderings`, 2 credits) turn the app's flat sketch of
+  a design into a picture of the finished wall. The app sends the wall's
+  photo and the same photo with the design drawn over it in perspective
+  (`apps/web/src/lib/sketch.ts`); the server writes a brief from the engine's
+  own layout saying what the shapes are, and an image model paints the trim
+  in where the sketch has it. The model decides nothing about the design, and
+  nothing is measured from its picture: it is an impression, labelled as one,
+  and the plan and cut list never depend on it. The model sits behind the
+  `Renderer` trait (`render/mod.rs`). The one implementation calls Google's
+  Gemini image models and needs `GEMINI_API_KEY`; `WAIN_RENDER_MODEL` picks a
+  model other than the default. `WAIN_FAKE_RENDER=1` hands the sketch back
+  instead, for working on the flow at no cost. The Gemini client is written
+  to Google's published wire format and its parsing is unit-tested, but it
+  has not yet been run against the live service.
 - State-changing requests from another site are refused (the `Origin` host
   must match `Host`), on top of the cookie's `SameSite` setting.
 

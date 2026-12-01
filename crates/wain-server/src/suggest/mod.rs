@@ -251,7 +251,7 @@ async fn read_form(mut multipart: Multipart) -> Result<(Project, usize, Vec<u8>)
 }
 
 /// Identifies an image by its leading bytes, never by what the client claims.
-fn image_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

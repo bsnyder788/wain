@@ -5,6 +5,7 @@ use sqlx::postgres::PgPoolOptions;
 use wain_server::billing::{Billing, FakePayments, StripeClient};
 use wain_server::config::Config;
 use wain_server::mail::LogMailer;
+use wain_server::render::{CannedRenderer, GeminiRenderer, Renderer};
 use wain_server::suggest::{CannedSuggester, ClaudeSuggester, Suggester};
 use wain_server::{AppState, MIGRATIONS, Settings, app};
 
@@ -39,6 +40,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(key) => Some(Arc::new(ClaudeSuggester::new(key)?)),
         None => {
             tracing::warn!("ANTHROPIC_API_KEY is not set: AI suggestions are disabled");
+            None
+        }
+    };
+
+    let renderer: Option<Arc<dyn Renderer>> = match config.gemini_api_key {
+        _ if config.fake_render => {
+            tracing::warn!("WAIN_FAKE_RENDER is set: renderings are the sketch, not from a model");
+            Some(Arc::new(CannedRenderer))
+        }
+        Some(key) => Some(Arc::new(GeminiRenderer::new(key, config.render_model)?)),
+        None => {
+            tracing::warn!("GEMINI_API_KEY is not set: photoreal renderings are disabled");
             None
         }
     };
@@ -81,6 +94,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         mailer: Arc::new(LogMailer),
         suggester,
+        renderer,
         billing,
     };
 

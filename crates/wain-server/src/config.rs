@@ -17,6 +17,13 @@ pub struct Config {
     /// Development only: answer suggestion requests with fixed samples
     /// instead of calling a model.
     pub fake_ai: bool,
+    /// Enables photoreal renderings when present.
+    pub gemini_api_key: Option<String>,
+    /// Which image model renders, if not the default.
+    pub render_model: Option<String>,
+    /// Development only: answer rendering requests with the sketch that was
+    /// sent, instead of calling a model.
+    pub fake_render: bool,
     /// Selling credits through Stripe, when all three settings are present.
     pub stripe: Option<StripeConfig>,
     /// Development only: a sample credit pack that costs nothing.
@@ -91,6 +98,9 @@ impl Config {
             dev,
             anthropic_api_key: var("ANTHROPIC_API_KEY"),
             fake_ai: dev && flag("WAIN_FAKE_AI"),
+            gemini_api_key: var("GEMINI_API_KEY"),
+            render_model: var("WAIN_RENDER_MODEL"),
+            fake_render: dev && flag("WAIN_FAKE_RENDER"),
             stripe,
             fake_billing: dev && flag("WAIN_FAKE_BILLING"),
             app_origins: parse_origins(

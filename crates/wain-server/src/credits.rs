@@ -14,6 +14,9 @@ use crate::error::ApiError;
 pub const SIGNUP_GRANT: i32 = 10;
 /// What one set of AI design suggestions costs.
 pub const SUGGESTION_COST: i32 = 1;
+/// What one photoreal rendering costs. An image costs more to make than a
+/// page of suggestions, and people tend to ask for several.
+pub const RENDERING_COST: i32 = 2;
 
 pub async fn balance(db: &PgPool, user_id: Uuid) -> Result<i32, sqlx::Error> {
     let total: i64 =
